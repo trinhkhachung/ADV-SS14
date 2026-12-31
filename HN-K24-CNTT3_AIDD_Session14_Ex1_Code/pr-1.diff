@@ -1,0 +1,74 @@
+diff --git a/src/routes/customers.js b/src/routes/customers.js
+index 631efea..be760cb 100644
+--- a/src/routes/customers.js
++++ b/src/routes/customers.js
+@@ -9,4 +9,24 @@ function handleGetCustomer({ res, db, params }) {
+   sendJson(res, 200, { id: customer.id, name: customer.name, phone: customer.phone, member: customer.member === 1, order_count: n });
+ }
+ 
+-module.exports = { handleGetCustomer };
++// Bỏ dấu cách, dấu chấm, dấu gạch trong số điện thoại để so khớp.
++function normalizePhoneNumber(s) {
++  return s.replace(/[\s.-]/g, '');
++}
++
++// GET /customers?q=... -> tìm khách theo tên hoặc số điện thoại (một phần cũng được)
++function handleFindCustomer({ res, db, url }) {
++  const q = (url.searchParams.get('q') || '').trim();
++  if (!q) return sendError(res, 400, 'MISSING_QUERY', 'Cần tham số q');
++  const phone = normalizePhoneNumber(q);
++  try {
++    const rows = db.prepare(
++      "SELECT id, name, phone, member FROM customers WHERE name LIKE '%" + q + "%' OR phone LIKE '%" + phone + "%' ORDER BY id"
++    ).all();
++    sendJson(res, 200, rows.map(k => ({ id: k.id, name: k.name, phone: k.phone, member: k.member === 1 })));
++  } catch (e) {
++    sendJson(res, 200, []);
++  }
++}
++
++module.exports = { handleGetCustomer, handleFindCustomer };
+diff --git a/src/server.js b/src/server.js
+index ea1176c..d7d4fcb 100644
+--- a/src/server.js
++++ b/src/server.js
+@@ -9,6 +9,7 @@ const report = require('./routes/report');
+ // [phương thức, đường dẫn, hàm xử lý]; nhóm trong ngoặc của đường dẫn đi vào params.
+ const ROUTES = [
+   ['GET', /^\/customers\/(\d+)$/, customer.handleGetCustomer],
++  ['GET', /^\/customers$/, customer.handleFindCustomer],
+   ['POST', /^\/orders$/, order.handleCreateOrder],
+   ['GET', /^\/orders\/(\d+)$/, order.handleGetOrder],
+   ['POST', /^\/orders\/(\d+)\/return$/, order.handleReturnOrder],
+diff --git a/test/find-customer.test.js b/test/find-customer.test.js
+new file mode 100644
+index 0000000..f5e7a47
+--- /dev/null
++++ b/test/find-customer.test.js
+@@ -0,0 +1,26 @@
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const { startApp } = require('./helpers');
++
++test('GET /customers?q=Lan tìm theo tên', async () => {
++  const app = await startApp();
++  const r = await app.call('GET', '/customers?q=Lan');
++  await app.close();
++  assert.equal(r.status, 200);
++  assert.deepEqual(r.body.map(k => k.id), [1, 7]);
++});
++
++test('GET /customers?q=0900000103 tìm theo số điện thoại', async () => {
++  const app = await startApp();
++  const r = await app.call('GET', '/customers?q=0900000103');
++  await app.close();
++  assert.equal(r.status, 200);
++  assert.equal(r.body[0].name, 'Lê Thị Hoa');
++});
++
++test('GET /customers không có q thì 400', async () => {
++  const app = await startApp();
++  const r = await app.call('GET', '/customers');
++  await app.close();
++  assert.equal(r.status, 400);
++});
